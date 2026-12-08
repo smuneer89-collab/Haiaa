@@ -2,6 +2,66 @@
    هيئة محبي الحسين — نظام العضويات (PWA, يعمل دون إنترنت)
    ═══════════════════════════════════════════════════════════ */
 
+/* ═══════════ إصلاح زر «طباعة / حفظ PDF» ═══════════
+   صفحات الطباعة (التقارير، الشهادات، الوصولات…) كانت تُفتح في نافذة منبثقة فارغة،
+   وفي بعض الأجهزة (خصوصاً البرنامج المثبّت على الشاشة الرئيسية) لا يعمل زر الطباعة داخلها.
+   الحل: نفس صفحة الطباعة تُعرض داخل البرنامج في إطار بملء الشاشة، فيعمل زر الطباعة،
+   وزرّا «عودة» و«الرئيسية» يغلقان العرض ويرجعان للبرنامج. لا يتغيّر أي شيء آخر. */
+(function(){
+  if(window.__inAppPrintFix) return; window.__inAppPrintFix=true;
+  const nativeOpen=window.open;
+  const OV_ID='inAppPrintOverlay';
+  function closeOverlay(){
+    const ov=document.getElementById(OV_ID); if(ov) ov.remove();
+    document.documentElement.classList.remove('inapp-print-open');
+  }
+  function ensureStyle(){
+    if(document.getElementById(OV_ID+'Style')) return;
+    const st=document.createElement('style'); st.id=OV_ID+'Style';
+    st.textContent='#'+OV_ID+'{position:fixed;inset:0;z-index:2147483000;background:#fff;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}'+
+      '#'+OV_ID+' iframe{display:block;width:100%;height:100%;border:0;background:#fff}'+
+      'html.inapp-print-open,html.inapp-print-open body{overflow:hidden!important}'+
+      '@media print{html.inapp-print-open body>*:not(#'+OV_ID+'){display:none!important}'+
+      'html.inapp-print-open,html.inapp-print-open body{overflow:visible!important}'+
+      '#'+OV_ID+'{position:static;padding:0}#'+OV_ID+' iframe{height:auto}}';
+    (document.head||document.documentElement).appendChild(st);
+  }
+  function patch(win){
+    if(!win) return;
+    try{ win.close=function(){ closeOverlay(); }; }catch(e){}
+    try{ if(!win.opener) win.opener=window; }catch(e){}
+    try{ win.document.querySelectorAll('a[href]:not([target])').forEach(a=>{ if(!/^(#|javascript:)/i.test(a.getAttribute('href')||'')) a.target='_top'; }); }catch(e){}
+  }
+  window.open=function(url,target,features){
+    const blankDoc=(url===undefined||url===null||url===''||url==='about:blank');
+    const newTab=(target===undefined||target===null||target===''||target==='_blank');
+    if(!blankDoc||!newTab||features||!document.body) return nativeOpen.apply(window,arguments);
+    try{
+      closeOverlay(); ensureStyle();
+      const ov=document.createElement('div'); ov.id=OV_ID;
+      const fr=document.createElement('iframe'); fr.title='معاينة الطباعة';
+      ov.appendChild(fr); document.body.appendChild(ov);
+      document.documentElement.classList.add('inapp-print-open');
+      const win=fr.contentWindow;
+      patch(win);
+      fr.addEventListener('load',()=>patch(fr.contentWindow));
+      setTimeout(()=>patch(win),0); setTimeout(()=>patch(win),400);
+      return win;
+    }catch(e){
+      closeOverlay();
+      return nativeOpen.apply(window,arguments);
+    }
+  };
+  /* احتياط لمتصفحات تطبع الصفحة الأم بدل الإطار: نمدّ الإطار بطول المحتوى أثناء الطباعة */
+  window.addEventListener('beforeprint',()=>{
+    const fr=document.querySelector('#'+OV_ID+' iframe'); if(!fr) return;
+    try{ fr.style.height=fr.contentWindow.document.documentElement.scrollHeight+'px'; }catch(e){}
+  });
+  window.addEventListener('afterprint',()=>{
+    const fr=document.querySelector('#'+OV_ID+' iframe'); if(fr) fr.style.height='';
+  });
+})();
+
 /* ═══════════ مكتبة الأيقونات الخطّية ═══════════ */
 const ICONS = {
   home:'<path d="M3 10.5L12 3l9 7.5"/><path d="M5.5 9.5V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9.5"/><path d="M9.5 21v-6h5v6"/>',

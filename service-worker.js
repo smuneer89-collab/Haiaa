@@ -4,7 +4,7 @@
    • طلبات Firebase والخطوط: تمر مباشرة بلا تخزين ← لا تتعطّل المزامنة
    • بلا إنترنت: يرجع لآخر نسخة مخزّنة تلقائياً
 */
-const CACHE = 'husain-v43-nonrevival-expenses';
+const CACHE = 'husain-v44-print-fix';
 
 const APP_SHELL = [
   './',
