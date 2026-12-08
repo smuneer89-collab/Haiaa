@@ -11,6 +11,92 @@
   if(window.__inAppPrintFix) return; window.__inAppPrintFix=true;
   const nativeOpen=window.open;
   const OV_ID='inAppPrintOverlay';
+  /* في آيفون/آيباد عند تشغيل البرنامج من الشاشة الرئيسية، أمر الطباعة لا يعمل إطلاقاً (قيد من آبل).
+     لذلك نصنع ملف PDF من الصفحة ونفتح قائمة المشاركة (فيها: طباعة، حفظ في الملفات، واتساب). */
+  const IS_IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  const IS_STANDALONE=navigator.standalone===true||!!(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);
+  const USE_PDF_FILE=IS_IOS&&IS_STANDALONE;
+  const LIB_HTI='https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.js';
+  const LIB_PDF='https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js';
+  function loadIn(d,src){
+    return new Promise((res,rej)=>{const sc=d.createElement('script');sc.src=src;sc.onload=res;sc.onerror=()=>rej(new Error('lib'));(d.head||d.documentElement).appendChild(sc);});
+  }
+  function pdfBar(d,msg,btnText,onBtn){
+    let bar=d.getElementById('__pdfBar');
+    if(!bar){
+      bar=d.createElement('div');bar.id='__pdfBar';
+      bar.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:2147483647;background:#123028;color:#fff;font:600 15px -apple-system,Tahoma,Arial,sans-serif;text-align:center;padding:14px 12px calc(14px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(0,0,0,.3);direction:rtl';
+      d.body.appendChild(bar);
+    }
+    bar.innerHTML='';
+    const t=d.createElement('div');t.textContent=msg;bar.appendChild(t);
+    if(btnText){
+      const b=d.createElement('button');b.textContent=btnText;
+      b.style.cssText='margin-top:10px;border:0;border-radius:10px;padding:12px 20px;font:700 16px -apple-system,Tahoma,Arial,sans-serif;background:#c19a3e;color:#123028;cursor:pointer';
+      b.onclick=onBtn;bar.appendChild(b);
+      const x=d.createElement('button');x.textContent='✕';
+      x.style.cssText='margin:10px 8px 0;border:1px solid #c19a3e;border-radius:10px;padding:12px 14px;font:700 16px Arial;background:transparent;color:#f2e6cf;cursor:pointer';
+      x.onclick=()=>bar.remove();bar.appendChild(x);
+    }
+    return bar;
+  }
+  function sharePdf(blob,name){
+    const file=new File([blob],name,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.share&&navigator.canShare({files:[file]})){
+      navigator.share({files:[file],title:name}).catch(()=>{});
+    }else{
+      const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000);
+    }
+  }
+  async function makePdf(win){
+    const d=win.document;
+    if(win.__pdfBusy) return; win.__pdfBusy=true;
+    const bar=pdfBar(d,'⏳ جارٍ تجهيز ملف PDF… لحظات');
+    const hidden=[];
+    try{
+      if(!win.htmlToImage) await loadIn(d,LIB_HTI);
+      if(!win.jspdf) await loadIn(d,LIB_PDF);
+      try{ if(d.fonts&&d.fonts.ready) await d.fonts.ready; }catch(e){}
+      /* إخفاء أزرار الشريط العلوي من الملف (مثل الطباعة الحقيقية) */
+      const hide=new Set(d.querySelectorAll('.no-print,.toolbar,.pdf-toolbar,.survey-toolbar'));
+      d.querySelectorAll('button').forEach(b=>{ if(!/print\s*\(/.test(b.getAttribute('onclick')||'')) return; const pe=b.parentElement; hide.add(pe&&pe!==d.body&&pe.querySelectorAll('*').length<40&&(pe.textContent||'').length<200?pe:b); });
+      hide.delete(bar);
+      hide.forEach(el=>{hidden.push([el,el.style.display]);el.style.display='none';});
+      const root=d.body;
+      const cs=win.getComputedStyle(root), W=Math.max(d.documentElement.scrollWidth,root.scrollWidth), H=Math.ceil(root.scrollHeight+(parseFloat(cs.marginTop)||0)+(parseFloat(cs.marginBottom)||0));
+      const pr=Math.max(0.6,Math.min(2.5,Math.sqrt(14000000/(W*H))));
+      const opts={width:W,height:H,pixelRatio:pr,backgroundColor:'#ffffff',filter:n=>n!==bar};
+      let canvas;
+      try{ await win.htmlToImage.toCanvas(root,opts); canvas=await win.htmlToImage.toCanvas(root,opts); }
+      catch(e){ opts.skipFonts=true; await win.htmlToImage.toCanvas(root,opts); canvas=await win.htmlToImage.toCanvas(root,opts); }
+      hidden.forEach(([el,v])=>el.style.display=v); hidden.length=0;
+      const {jsPDF}=win.jspdf; const cw=canvas.width, ch=canvas.height; let pdf;
+      if(ch<=cw*1.6){
+        const pw=210, ph=pw*ch/cw;
+        pdf=new jsPDF({unit:'mm',format:[pw,ph],orientation:ph>=pw?'p':'l'});
+        pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,pw,ph);
+      }else{
+        pdf=new jsPDF({unit:'mm',format:'a4',orientation:'p'});
+        const pageH=Math.floor(cw*297/210), tmp=d.createElement('canvas'); tmp.width=cw;
+        for(let y=0,i=0;y<ch;y+=pageH,i++){
+          const h=Math.min(pageH,ch-y); tmp.height=h;
+          const ctx=tmp.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cw,h); ctx.drawImage(canvas,0,y,cw,h,0,0,cw,h);
+          if(i) pdf.addPage();
+          pdf.addImage(tmp.toDataURL('image/jpeg',0.9),'JPEG',0,0,210,210*h/cw);
+        }
+      }
+      const blob=pdf.output('blob');
+      const name=((d.title||'مستند').replace(/[\\/:*?"<>|]+/g,' ').trim().slice(0,80)||'مستند')+'.pdf';
+      pdfBar(d,'✓ الملف جاهز. اضغط الزر ثم اختر «طباعة» أو «حفظ في الملفات» أو واتساب','📤 طباعة / حفظ / مشاركة PDF',()=>sharePdf(blob,name));
+    }catch(e){
+      console.error(e);
+      pdfBar(d,'تعذّر تجهيز الملف. تأكد من اتصال الإنترنت ثم حاول مرة أخرى.','↻ إعادة المحاولة',()=>makePdf(win));
+    }finally{
+      hidden.forEach(([el,v])=>el.style.display=v);
+      win.__pdfBusy=false;
+    }
+  }
   function closeOverlay(){
     const ov=document.getElementById(OV_ID); if(ov) ov.remove();
     document.documentElement.classList.remove('inapp-print-open');
@@ -30,6 +116,7 @@
     if(!win) return;
     try{ win.close=function(){ closeOverlay(); }; }catch(e){}
     try{ if(!win.opener) win.opener=window; }catch(e){}
+    if(USE_PDF_FILE){ try{ win.print=function(){ makePdf(win); }; }catch(e){} }
     try{ win.document.querySelectorAll('a[href]:not([target])').forEach(a=>{ if(!/^(#|javascript:)/i.test(a.getAttribute('href')||'')) a.target='_top'; }); }catch(e){}
   }
   window.open=function(url,target,features){
