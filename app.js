@@ -63,6 +63,45 @@
       d.querySelectorAll('button').forEach(b=>{ if(!/print\s*\(/.test(b.getAttribute('onclick')||'')) return; const pe=b.parentElement; hide.add(pe&&pe!==d.body&&pe.querySelectorAll('*').length<40&&(pe.textContent||'').length<200?pe:b); });
       hide.delete(bar);
       hide.forEach(el=>{hidden.push([el,el.style.display]);el.style.display='none';});
+      /* صفحات بمقاس A4 (مثل الرسائل الرسمية): تُصوَّر الورقة نفسها فقط وتُقسَّم على صفحات A4 حقيقية */
+      const a4=d.querySelector('[data-pdf-a4]');
+      if(a4){
+        try{ if(win.__pdfBeforeCapture) win.__pdfBeforeCapture(); }catch(e){}
+        try{
+          const aw=a4.offsetWidth, ah=Math.ceil(a4.scrollHeight);
+          const apr=Math.max(1,Math.min(2.5,Math.sqrt(14000000/(aw*ah))));
+          const aopts={width:aw,height:ah,pixelRatio:apr,backgroundColor:'#ffffff',style:{margin:'0',boxShadow:'none',zoom:'1'}};
+          let cv;
+          try{ await win.htmlToImage.toCanvas(a4,aopts); cv=await win.htmlToImage.toCanvas(a4,aopts); }
+          catch(e){ aopts.skipFonts=true; await win.htmlToImage.toCanvas(a4,aopts); cv=await win.htmlToImage.toCanvas(a4,aopts); }
+          const {jsPDF}=win.jspdf; const cw=cv.width, ch=cv.height, pageH=Math.round(cw*297/210);
+          const pdf=new jsPDF({unit:'mm',format:'a4',orientation:'p'});
+          if(ch<=pageH*1.02){
+            pdf.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',0,0,210,Math.min(297,210*ch/cw));
+          }else{
+            /* القطع عند سطر أبيض حتى لا ينقسم سطر نصّ بين صفحتين */
+            const ctx0=cv.getContext('2d'); const tmp=d.createElement('canvas'); tmp.width=cw;
+            const whiteRow=(y)=>{ const r=ctx0.getImageData(0,y,cw,1).data; for(let i=0;i<r.length;i+=8){ if(r[i]<235||r[i+1]<235||r[i+2]<235) return false; } return true; };
+            const mg=Math.round(cw*15/210); /* هامش 15 مم أعلى وأسفل الصفحات التالية */
+            let y=0,i=0;
+            while(y<ch-pageH*0.02){
+              const top=i?mg:0, avail=pageH-top-mg;
+              let cut=(ch-y<=pageH-top)?ch:y+avail;
+              if(cut<ch){ const minCut=y+Math.round(avail*0.7); for(let k=cut;k>minCut;k-=2){ if(whiteRow(k)){cut=k;break;} } }
+              const h=cut-y; tmp.height=h;
+              const ctx=tmp.getContext('2d'); ctx.fillStyle='#fff'; ctx.fillRect(0,0,cw,h); ctx.drawImage(cv,0,y,cw,h,0,0,cw,h);
+              if(i) pdf.addPage();
+              pdf.addImage(tmp.toDataURL('image/jpeg',0.92),'JPEG',0,210*top/cw,210,210*h/cw);
+              y=cut; i++;
+            }
+          }
+          hidden.forEach(([el,v])=>el.style.display=v); hidden.length=0;
+          const blob=pdf.output('blob');
+          const name=((d.title||'مستند').replace(/[\\/:*?"<>|]+/g,' ').trim().slice(0,80)||'مستند')+'.pdf';
+          pdfBar(d,'✓ الملف جاهز. اضغط الزر ثم اختر «طباعة» أو «حفظ في الملفات» أو واتساب','📤 طباعة / حفظ / مشاركة PDF',()=>sharePdf(blob,name));
+          return;
+        }finally{ try{ if(win.__pdfAfterCapture) win.__pdfAfterCapture(); }catch(e){} }
+      }
       const root=d.body;
       const cs=win.getComputedStyle(root), W=Math.max(d.documentElement.scrollWidth,root.scrollWidth), H=Math.ceil(root.scrollHeight+(parseFloat(cs.marginTop)||0)+(parseFloat(cs.marginBottom)||0));
       const pr=Math.max(0.6,Math.min(2.5,Math.sqrt(14000000/(W*H))));
@@ -2469,10 +2508,11 @@ function printLetter(){
   .lf{margin-top:auto;padding-top:14px;border-top:1px solid #e6ddcb;text-align:center;font-size:10.5px;color:#b3a894}
   .no-print{position:fixed;top:12px;left:12px;display:flex;gap:8px;z-index:99}.no-print button{border:none;padding:10px 18px;border-radius:8px;font-family:'IBM Plex Sans Arabic';font-size:14px;cursor:pointer;color:#fff}
   @page{size:A4 portrait;margin:0}
-  @media print{html,body{background:#fff;padding:0;margin:0;width:210mm}.page{box-shadow:none;margin:0;width:210mm;min-height:297mm;padding:20mm 18mm 15mm}.no-print{display:none}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  @media screen and (max-width:860px){body{padding:64px 8px 16px}}
+  @media print{html,body{background:#fff;padding:0;margin:0;width:210mm}.page{box-shadow:none;margin:0;width:210mm;min-height:297mm;padding:20mm 18mm 15mm;zoom:1!important}.no-print{display:none}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body>
   <div class="no-print"><button onclick="window.print()" style="background:#1c4536">🖨️ طباعة / PDF</button><button onclick="window.close()" style="background:#8a7c6b">↩︎ عودة</button></div>
-  <div class="page">
+  <div class="page" data-pdf-a4>
     <div class="lh"><img class="lh-logo" src="${HAIAA_LOGO}" alt=""><div class="lh-txt"><b>هيئة محبي الحسين (ع)</b>بني جمرة — مملكة البحرين</div></div>
     ${f.showDate&&f.dateText?`<div class="meta">التاريخ: <b>${escapeHtml(f.dateText)}</b></div>`:''}
     ${f.to?`<div class="to">${escapeHtml(f.to)}</div>`:''}
@@ -2487,6 +2527,13 @@ function printLetter(){
     </div>
     <div class="lf">هيئة محبي الحسين (ع) — بني جمرة · وثيقة رسمية صادرة عن أمانة السر</div>
   </div>
+  <script>(function(){
+    /* معاينة الرسالة كاملةً بعرض شاشة الجوال (لا يؤثر على الطباعة ولا على ملف PDF) */
+    function fit(){var p=document.querySelector('.page');if(!p)return;p.style.zoom='';var vw=Math.min(document.documentElement.clientWidth,screen.width||1e5)-16,w=p.offsetWidth;p.style.zoom=(w&&vw<w)?String(vw/w):'';}
+    window.__pdfBeforeCapture=function(){var p=document.querySelector('.page');if(p)p.style.zoom='';};
+    window.__pdfAfterCapture=fit;
+    addEventListener('resize',fit);addEventListener('load',fit);fit();setTimeout(fit,300);
+  })();<\/script>
   </body></html>`);
   w.document.close();w.focus();
 }
